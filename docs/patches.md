@@ -10,6 +10,7 @@ This page documents the custom patches that are applied when [building Wine for 
 - [GlobalMemoryStatusEx cache control patch](#globalmemorystatusex-cache-control-patch)
 - [Add missing sections to ImageGetDigestStream](#add-missing-sections-to-imagegetdigeststream)
 - [Add the minidump API set to Wine's API set schema](#add-the-minidump-api-set-to-wines-api-set-schema)
+- [ntdll: Fix a stale wait queue entry in RtlWaitOnAddress()](#ntdll-fix-a-stale-wait-queue-entry-in-rtlwaitonaddress)
 - [Selective smaps_rollup patch](#selective-smaps_rollup-patch)
 - [Memory patches to report cgroup usage and limit values inside containers and add support for overcommit prevention](#memory-patches-to-report-cgroup-usage-and-limit-values-inside-containers-and-add-support-for-overcommit-prevention)
 - [Historical Wine Patches](#historical-wine-patches)
@@ -109,6 +110,21 @@ _RDATA
 **Patch file:** [minidump-apiset.patch](../patches/minidump-apiset.patch)
 
 This patch adds the `api-ms-win-core-debug-minidump` API set to `dlls/apisetschema/apisetschema.spec`. This is required by some third-party SDKs.
+
+
+## ntdll: Fix a stale wait queue entry in RtlWaitOnAddress()
+
+**Upstream merge request:** None (backport of an upstream commit)
+
+**Status:** Merged upstream in commit [81e52628](https://gitlab.winehq.org/wine/wine/-/commit/81e52628b25ac173d04796e8a9b9cda637d3e233), present in Wine 11.20 and newer
+
+**Patch file:** [ntdll-waitonaddress-stale-entry.patch](../patches/ntdll-waitonaddress-stale-entry.patch)
+
+`RtlWaitOnAddress()` links an entry that lives on the waiting thread's stack into a shared wait queue. When its wait ends, it checks the entry's `addr` field without taking the queue lock, and skips removing the entry if the field is already null. `RtlWakeAddressSingle()` and `RtlWakeAddressAll()` cleared `addr` before they removed the entry from the queue, so a waiter whose wait ended at that moment (for example, by timing out) could return while the waker was still about to unlink its entry. The waker then wrote through list pointers in a stack slot that the waiter had already reused.
+
+Under Unreal Engine this shows up as an intermittent access violation inside `ntdll` when one thread calls `WakeByAddressSingle()` while another thread's timed `WaitOnAddress()` ends. The log file writer thread is the most common victim, because it performs a timed wait that is woken by every log line.
+
+This patch backports the upstream fix, which removes the entry from the queue before clearing `addr`. It can be dropped when the supported version of Wine is 11.20 or newer.
 
 
 ## Selective smaps_rollup patch
